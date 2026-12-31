@@ -19,7 +19,7 @@ const buildInfo = () => {
   });
   let commit = '';
   try {
-    commit = execSync('git rev-parse --short HEAD').toString().trim();
+    commit = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   } catch (e) {}
   return `${time} ${commit}`;
 };

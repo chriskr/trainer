@@ -1,6 +1,6 @@
 import { AppState } from './appState';
-import { scheduleStartSound } from './playStartSound';
-import { cancelSounds, resumeAudio, startKeepAlive, stopKeepAlive } from './sound';
+import { countIn } from './playStartSound';
+import { renderAudio } from './sound';
 import Timer, { TimerConfig } from './timer';
 import { clearTooltip } from './tooltip';
 import { updateInfo } from './updateInfo';
@@ -157,44 +157,86 @@ export const play = (
     }, Math.max(0, plannedStart(segment) - Date.now()));
   };
 
-  // All count-ins that are still to come, on the audio clock.
-  const scheduleSounds = () => {
-    cancelSounds();
-    for (const segment of segments) {
-      const countInAt =
-        plannedStart(segment) + segment.config.duration - COUNT_IN;
-      if (countInAt + COUNT_IN >= Date.now()) {
-        scheduleStartSound(countInAt);
-      }
+  // The whole training as one audio file: the count-ins at their times,
+  // quiet in between. It plays like music, so Android keeps it going with
+  // the screen off, and it is the training's time line: the plan follows
+  // the playback position.
+  const audioUrl = URL.createObjectURL(
+    renderAudio(
+      segments.flatMap((segment) =>
+        countIn(segment.offset + segment.config.duration - COUNT_IN)
+      ),
+      offset + 500
+    )
+  );
+  const audio = new Audio(audioUrl);
+  audio.addEventListener('playing', () => {
+    startTime = Date.now() - audio.currentTime * 1000;
+  });
+  const playAudio = () => audio.play().catch(() => {});
+
+  let isPaused = false;
+  const pause = () => {
+    if (isPaused) {
+      return;
     }
+    isPaused = true;
+    pausedAt = Date.now();
+    timer.pause();
+    clearTimeout(queueTimeout);
+    audio.pause();
   };
+  const resume = () => {
+    if (!isPaused) {
+      return;
+    }
+    isPaused = false;
+    // Everything still to come moves by the length of the pause.
+    startTime += Date.now() - pausedAt;
+    timer.resume();
+    if (queuedIndex !== -1) {
+      queueSegment(queuedIndex);
+    }
+    playAudio();
+  };
+
+  // Lock screen and notification: title and play/pause buttons.
+  const mediaSession = 'mediaSession' in navigator ? navigator.mediaSession : null;
+  if (mediaSession) {
+    mediaSession.metadata = new MediaMetadata({
+      title: 'Trainer',
+      artist: `${repetitions} rounds`,
+    });
+    mediaSession.setActionHandler('pause', () => {
+      pause();
+      updateControls('resume', timer, isTouchDevice);
+    });
+    mediaSession.setActionHandler('play', () => {
+      resume();
+      updateControls('running', timer, isTouchDevice);
+    });
+  }
 
   training = {
-    pause: () => {
-      pausedAt = Date.now();
-      timer.pause();
-      clearTimeout(queueTimeout);
-      cancelSounds();
-    },
-    resume: () => {
-      // Everything still to come moves by the length of the pause.
-      startTime += Date.now() - pausedAt;
-      timer.resume();
-      if (queuedIndex !== -1) {
-        queueSegment(queuedIndex);
-      }
-      scheduleSounds();
-    },
+    pause,
+    resume,
     stop: () => {
       clearTimeout(queueTimeout);
-      cancelSounds();
-      stopKeepAlive();
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(audioUrl);
+      if (mediaSession) {
+        mediaSession.metadata = null;
+        mediaSession.setActionHandler('pause', null);
+        mediaSession.setActionHandler('play', null);
+      }
     },
   };
 
-  resumeAudio();
-  startKeepAlive();
-  scheduleSounds();
+  // Started right away, within the click: browsers only let audio start
+  // after a user gesture.
+  playAudio();
 
   clearTooltip();
   updateControls('blank', timer, isTouchDevice);

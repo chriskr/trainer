@@ -1,4 +1,4 @@
-import { scheduleSound, Sound } from './sound';
+import { Sound } from './sound';
 
 const sound1 = [
   600,
@@ -23,16 +23,13 @@ const sound2 = [
 ] as Sound;
 
 /**
- * Schedules the count-in: three low beeps one second apart, then a high one
- * at at + 3000. Beeps that are already over are left out (after a pause).
- * @param at - Time of the first beep, as a Date.now() timestamp.
+ * The count-in: three low beeps one second apart, then a high one.
+ * @param at - Time of the first beep, in ms.
+ * @return Each beep with its time.
  */
-export const scheduleStartSound = (at: number) => {
-  const now = Date.now();
-  [sound1, sound1, sound1, sound2].forEach((sound, i) => {
-    const beepAt = at + i * 1000;
-    if (beepAt >= now - 50) {
-      scheduleSound(sound, beepAt);
-    }
-  });
-};
+export const countIn = (at: number): [number, Sound][] => [
+  [at, sound1],
+  [at + 1000, sound1],
+  [at + 2000, sound1],
+  [at + 3000, sound2],
+];

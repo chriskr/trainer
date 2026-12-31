@@ -3,92 +3,77 @@ type SoundType = 'sinus' | 'square' | 'triangle' | 'sawtooth';
 
 export type Sound = [frequency: number, type: SoundType, ramps: Ramps];
 
-// Sounds are scheduled on the audio clock ahead of time, so they play on
-// time even when the screen is off and Android stops running timers
-// (setTimeout, setInterval) for the page.
+// The training's sounds are rendered into one audio file and played by an
+// <audio> element. Android treats that like music playback: it keeps
+// playing with the screen off, while Web Audio and timers are stopped.
 
-// A tone too low and too quiet to hear (about -54 dBFS), but loud enough
-// for Chrome to count the page as playing audio, which keeps the page from
-// being frozen while a training runs with the screen off.
+// Beeps at 600 and 1000 Hz need no more than this.
+const SAMPLE_RATE = 8000;
+const BEEP_VOLUME = 0.8;
+// A tone too low and too quiet to hear, so the file is never digital
+// silence (which a player might treat as nothing playing).
 const KEEP_ALIVE_HZ = 20;
-const KEEP_ALIVE_GAIN = 0.002;
-const SILENT = 0.000001;
-
-let context: AudioContext | null = null;
-let gainNode: GainNode | null = null;
-let oscillator: OscillatorNode | null = null;
-let keepAlive: OscillatorNode | null = null;
-
-const getPrimitives = () => {
-  if (!context) {
-    context = new AudioContext();
-  }
-  if (!gainNode) {
-    gainNode = context.createGain();
-    gainNode.gain.value = 0;
-    gainNode.connect(context.destination);
-  }
-  if (!oscillator) {
-    oscillator = context.createOscillator();
-    oscillator.connect(gainNode);
-    oscillator.start(0);
-  }
-
-  return { context, gainNode, oscillator };
-};
-
-/** Lets audio start; call it from the click that starts a training. */
-export const resumeAudio = () => getPrimitives().context.resume();
-
-/** Converts a Date.now() timestamp into audio clock time. */
-const toAudioTime = (context: AudioContext, at: number) =>
-  context.currentTime + Math.max(0, at - Date.now()) / 1000;
+const KEEP_ALIVE_VOLUME = 0.002;
 
 /**
- * Schedules a sound at a point in time.
- * @param sound - Frequency, type and volume ramps (seconds, level).
- * @param at - When to play it, as a Date.now() timestamp.
+ * Renders sounds into a mono 16-bit WAV file.
+ * @param sounds - Each sound with its start, in ms from the file's start.
+ * @param duration - Length of the file in ms.
+ * @return The WAV file.
  */
-export const scheduleSound = ([frequency, , ramps]: Sound, at: number) => {
-  const { context, gainNode, oscillator } = getPrimitives();
-  let time = toAudioTime(context, at);
-  oscillator.frequency.setValueAtTime(frequency, time);
-  gainNode.gain.setValueAtTime(0, time);
-  for (const [duration, level] of ramps) {
-    time += duration;
-    gainNode.gain.linearRampToValueAtTime(level, time);
+export const renderAudio = (
+  sounds: [at: number, sound: Sound][],
+  duration: number
+): Blob => {
+  const length = Math.ceil((duration / 1000) * SAMPLE_RATE);
+  const samples = new Float32Array(length);
+  const keepAliveStep = (2 * Math.PI * KEEP_ALIVE_HZ) / SAMPLE_RATE;
+  for (let i = 0; i < length; i++) {
+    samples[i] = KEEP_ALIVE_VOLUME * Math.sin(i * keepAliveStep);
   }
+
+  for (const [at, [frequency, , ramps]] of sounds) {
+    const step = (2 * Math.PI * frequency) / SAMPLE_RATE;
+    let i = Math.round((at / 1000) * SAMPLE_RATE);
+    let level = 0;
+    // Volume ramps linearly to each level over its duration, as before
+    // with linearRampToValueAtTime.
+    for (const [rampDuration, rampLevel] of ramps) {
+      const rampLength = Math.round(rampDuration * SAMPLE_RATE);
+      for (let j = 0; j < rampLength && i < length; j++, i++) {
+        if (i >= 0) {
+          const volume = level + ((rampLevel - level) * j) / rampLength;
+          samples[i] += BEEP_VOLUME * volume * Math.sin(i * step);
+        }
+      }
+      level = rampLevel;
+    }
+  }
+
+  return toWav(samples);
 };
 
-/** Drops all scheduled sounds, and stops one that is playing. */
-export const cancelSounds = () => {
-  if (!(context && gainNode && oscillator)) {
-    return;
+const toWav = (samples: Float32Array) => {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) =>
+    [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true); // fmt chunk size
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * 2, true); // bytes per second
+  view.setUint16(32, 2, true); // bytes per frame
+  view.setUint16(34, 16, true); // bits per sample
+  text(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, s * 0x7fff, true);
   }
-  const now = context.currentTime;
-  gainNode.gain.cancelScheduledValues(now);
-  oscillator.frequency.cancelScheduledValues(now);
-  gainNode.gain.setValueAtTime(SILENT, now);
-};
-
-export const startKeepAlive = () => {
-  const { context } = getPrimitives();
-  if (keepAlive) {
-    return;
-  }
-  const gain = context.createGain();
-  gain.gain.value = KEEP_ALIVE_GAIN;
-  gain.connect(context.destination);
-  keepAlive = context.createOscillator();
-  keepAlive.frequency.value = KEEP_ALIVE_HZ;
-  keepAlive.connect(gain);
-  keepAlive.start();
-};
-
-export const stopKeepAlive = () => {
-  if (keepAlive) {
-    keepAlive.stop();
-    keepAlive.disconnect();
-    keepAlive = null;
-  }
+  return new Blob([buffer], { type: 'audio/wav' });
 };
