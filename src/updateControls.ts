@@ -1,6 +1,6 @@
 import { AppState, setAppState } from './appState';
 import { getButton } from './getButton';
-import { play } from './play';
+import { pauseTraining, play, resumeTraining } from './play';
 import { reset } from './reset';
 import Timer from './timer';
 import { getSavedTrainingsConfig, showConfig } from './trainerConfig';
@@ -26,12 +26,12 @@ export const updateControls = (
 };
 
 const pause = (timer: Timer, isTouchDevice: boolean) => {
-  timer.pause();
+  pauseTraining();
   updateControls('resume', timer, isTouchDevice);
 };
 
 const resume = (timer: Timer, isTouchDevice: boolean) => {
-  timer.resume();
+  resumeTraining();
   updateControls('running', timer, isTouchDevice);
 };
 

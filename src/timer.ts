@@ -37,8 +37,13 @@ export class Timer {
     };
   }
 
-  start() {
-    this.startTime = Date.now();
+  /**
+   * @param startTime - When the interval started, as a Date.now() timestamp.
+   * A planned time keeps the whole training on schedule, even when the page
+   * was frozen for a while: the display then catches up.
+   */
+  start(startTime = Date.now()) {
+    this.startTime = startTime;
     this.countDownInterval = setInterval(this.showTime, 100);
     this.showTime();
   }
